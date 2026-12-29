@@ -60,7 +60,8 @@ function mod:GetChatWindowSavedDimensions(id)
 	return data.width, data.height
 end
 
-function mod:UpdateWindowData()
+function mod:UpdateWindowData(event)
+	if event and not self:IsEnabled() then return end
 	for i = 1,NUM_CHAT_WINDOWS do
 		local frame = _G["ChatFrame"..i]
 		if frame and type(frame.GetID) == "function" then

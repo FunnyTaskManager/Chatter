@@ -12,7 +12,7 @@
 	<Script file="Modules\ChatFont.lua" />
 	<Script file="Modules\Timestamps.lua" />
 	<Script file="Modules\ClickInvite.lua" />
-	<Script file="Modules\TellTarget.lua" />
+	<Script file="Modules\Telltarget.lua" />
 	<Script file="Modules\Highlight.lua" />
 	<Script file="Modules\ChatFading.lua" />
 	<Script file="Modules\Justify.lua" />

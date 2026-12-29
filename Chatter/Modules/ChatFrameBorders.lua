@@ -36,7 +36,7 @@ local function deepcopy(tbl)
    return new
 end
 
-local frames = {}
+local frames, borders = {}, {}
 function mod:OnInitialize()
 	for i = 1, NUM_CHAT_WINDOWS do
 		defaults.profile.frames["FRAME_" .. i] = deepcopy(frame_defaults)
@@ -53,12 +53,12 @@ function mod:OnInitialize()
 		local cf = _G["ChatFrame" .. i]
 		local frame = CreateFrame("Frame", nil, cf, "ChatFrameBorderTemplate")
 		frame:EnableMouse(false)
-		cf:SetFrameStrata("LOW")
 		frame:SetFrameStrata("BACKGROUND")
 		frame:SetFrameLevel(1)
 		frame:Hide()
 		frame.id = "FRAME_" .. i
 		tinsert(frames, frame)
+		borders[cf] = frame
 		local t = {
 			type = "group",
 			name = L["Chat Frame "] .. i,
@@ -74,10 +74,8 @@ function mod:OnInitialize()
 					end,
 					set = function(info, v)
 						mod.db.profile.frames[frame.id].enable = v
-						if v then
-							frame:Show()
-						else
-							frame:Hide()
+						for _, border in ipairs(frames) do
+							if frame.id == border.id then border:SetShown(v and mod:IsEnabled()) end
 						end
 					end
 				},
@@ -88,7 +86,9 @@ function mod:OnInitialize()
 					get = function() return mod.db.profile.frames[frame.id].combatLogFix end,
 					set = function(info, v)
 						mod.db.profile.frames[frame.id].combatLogFix = v
-						mod:SetAnchors(frame, v)
+						for _, border in ipairs(frames) do
+							if frame.id == border.id then mod:SetAnchors(border, v) end
+						end
 					end
 				},
 				background = {
@@ -100,7 +100,7 @@ function mod:OnInitialize()
 					get = function() return mod.db.profile.frames[frame.id].background end,
 					set = function(info, v)
 						mod.db.profile.frames[frame.id].background = v
-						mod:SetBackdrop(frame)
+						mod:SetBackdrops()
 					end
 				},
 				border = {
@@ -112,7 +112,7 @@ function mod:OnInitialize()
 					get = function() return mod.db.profile.frames[frame.id].border end,
 					set = function(info, v)
 						mod.db.profile.frames[frame.id].border = v
-						mod:SetBackdrop(frame)
+						mod:SetBackdrops()
 					end
 				},
 				backgroundColor = {
@@ -127,7 +127,7 @@ function mod:OnInitialize()
 					set = function(info, r, g, b, a)
 						local c = mod.db.profile.frames[frame.id].backgroundColor
 						c.r, c.g, c.b, c.a = r, g, b, a
-						mod:SetBackdrop(frame)
+						mod:SetBackdrops()
 					end
 				},
 				borderColor = {
@@ -142,7 +142,7 @@ function mod:OnInitialize()
 					set = function(info, r, g, b, a)
 						local c = mod.db.profile.frames[frame.id].borderColor
 						c.r, c.g, c.b, c.a = r, g, b, a
-						mod:SetBackdrop(frame)
+						mod:SetBackdrops()
 					end
 				},
 				inset = {
@@ -156,7 +156,7 @@ function mod:OnInitialize()
 					get = function() return mod.db.profile.frames[frame.id].inset end,
 					set = function(info, v)
 						mod.db.profile.frames[frame.id].inset = v
-						mod:SetBackdrop(frame)
+						mod:SetBackdrops()
 					end
 				},
 				tileSize = {
@@ -170,7 +170,7 @@ function mod:OnInitialize()
 					get = function() return mod.db.profile.frames[frame.id].tileSize end,
 					set = function(info, v)
 						mod.db.profile.frames[frame.id].tileSize = v
-						mod:SetBackdrop(frame)
+						mod:SetBackdrops()
 					end
 				},
 				edgeSize = {
@@ -184,7 +184,7 @@ function mod:OnInitialize()
 					get = function() return mod.db.profile.frames[frame.id].edgeSize end,
 					set = function(info, v)
 						mod.db.profile.frames[frame.id].edgeSize = v
-						mod:SetBackdrop(frame)
+						mod:SetBackdrops()
 					end
 				}
 			}
@@ -198,15 +198,16 @@ function mod:LibSharedMedia_Registered()
 end
 
 function mod:Decorate(cf)
+	if borders[cf] then return end
 	local frame = CreateFrame("Frame", nil, cf, "ChatFrameBorderTemplate")
+	borders[cf] = frame
 	frame:EnableMouse(false)
-	cf:SetFrameStrata("LOW")
 	frame:SetFrameStrata("BACKGROUND")
 	frame:SetFrameLevel(1)
 	frame:Hide()
 	frame.id = "FRAME_1"
 	tinsert(frames, frame)
-	self:SetBackdrops()
+	self:SetBackdrop(frame)
 	if self.db.profile.frames["FRAME_1"].enable then
 		frame:Show()
 	end
@@ -214,7 +215,7 @@ function mod:Decorate(cf)
 end
 
 function mod:OnEnable()
-	self:LibSharedMedia_Registered()
+	Chatter:ForEachChatFrame(function(frame) self:Decorate(frame) end, true)
 	self:SetBackdrops()
 	for i = 1, #frames do
 		if self.db.profile.frames[frames[i].id].enable then
@@ -222,7 +223,6 @@ function mod:OnEnable()
 		end
 		mod:SetAnchors(frames[i], self.db.profile.frames[frames[i].id].combatLogFix)
 	end
-	Media.RegisterCallback(mod, "LibSharedMedia_Registered")
 end
 
 function mod:OnDisable()

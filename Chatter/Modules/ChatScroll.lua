@@ -55,100 +55,48 @@ function mod:InterfaceOptionsSocialPanelChatMouseScroll_SetScrolling(value)
 	self:ChangedVars(nil, "CHAT_MOUSE_WHEEL_SCROLL", value)
 end
 
-function mod:ChangedVars(event,cvar,value)
-	if cvar == "CHAT_MOUSE_WHEEL_SCROLL" then
-		if value == "1" then
-			for i = 1, NUM_CHAT_WINDOWS do
-				local cf = _G[("%s%d"):format("ChatFrame", i)]
-				cf:SetScript("OnMouseWheel", FloatingChatFrame_OnMouseScroll)
-				cf:EnableMouseWheel(true)
-			end
-			for index,name in ipairs(self.TempChatFrames) do
-				local cf = _G[name]
-				if cf then
-					cf:SetScript("OnMouseWheel", FloatingChatFrame_OnMouseScroll)
-					cf:EnableMouseWheel(true)
-				end
-			end
+local previous = {}
+
+local function restore(frame, state)
+	mod:Unhook(frame, "OnMouseWheel")
+	frame:EnableMouseWheel(not not state.enabled)
+	previous[frame] = nil
+end
+
+function mod:ChangedVars(event, cvar, value)
+	if cvar ~= "CHAT_MOUSE_WHEEL_SCROLL" and cvar ~= "chatMouseScroll" then return end
+	if tostring(value) == "1" then
+		for frame, state in pairs(previous) do
+			restore(frame, state)
+			frame:SetScript("OnMouseWheel", FloatingChatFrame_OnMouseScroll)
+			frame:EnableMouseWheel(true)
 		end
-		if value == "0" and self:IsEnabled() then
-			for i = 1, NUM_CHAT_WINDOWS do
-				local cf = _G[("%s%d"):format("ChatFrame", i)]
-				cf:SetScript("OnMouseWheel", scrollFunc)
-				cf:EnableMouseWheel(true)
-			end
-			for index,name in ipairs(self.TempChatFrames) do
-				local cf = _G[name]
-				if cf then
-					cf:SetScript("OnMouseWheel", scrollFunc)
-					cf:EnableMouseWheel(true)
-				end
-			end
-		end
+	elseif tostring(value) == "0" and self:IsEnabled() then
+		Chatter:ForEachChatFrame(function(frame) self:Decorate(frame, true) end, true)
 	end
 end
 
 function mod:OnEnable()
 	self:RegisterEvent("CVAR_UPDATE", "ChangedVars")
-	self:SecureHook("InterfaceOptionsSocialPanelChatMouseScroll_SetScrolling")
-	if GetCVar("chatMouseScroll") == "1" then
-		return
+	if InterfaceOptionsSocialPanelChatMouseScroll_SetScrolling then
+		self:SecureHook("InterfaceOptionsSocialPanelChatMouseScroll_SetScrolling")
 	end
-	for i = 1, NUM_CHAT_WINDOWS do
-		local cf = _G[("%s%d"):format("ChatFrame", i)]
-		cf:SetScript("OnMouseWheel", scrollFunc)
-		if not cf:IsMouseWheelEnabled() then
-			cf:EnableMouseWheel(true)
-		end
-	end
-	for index,name in ipairs(self.TempChatFrames) do
-		local cf = _G[name]
-		if cf then
-			cf:SetScript("OnMouseWheel", scrollFunc)
-			if not cf:IsMouseWheelEnabled() then
-				cf:EnableMouseWheel(true)
-			end
-		end
-	end
+	Chatter:ForEachChatFrame(function(frame) self:Decorate(frame) end, true)
 end
 
-function mod:Decorate(frame)
-	if GetCVar("chatMouseScroll") == "1" then
-		return
+function mod:Decorate(frame, force)
+	if not force and GetCVarBool("chatMouseScroll") then return end
+	if self:IsHooked(frame, "OnMouseWheel") then
+		if not force then return end
+		self:Unhook(frame, "OnMouseWheel")
 	end
-	frame:SetScript("OnMouseWheel", scrollFunc)
+	previous[frame] = {enabled = not force and frame:IsMouseWheelEnabled()}
+	self:RawHookScript(frame, "OnMouseWheel", scrollFunc)
 	frame:EnableMouseWheel(true)
 end
 
 function mod:OnDisable()
-	for i = 1, NUM_CHAT_WINDOWS do
-		local cf = _G[("%s%d"):format("ChatFrame", i)]
-		if GetCVarBool("chatMouseScroll") then
-			cf:SetScript("OnMouseWheel", FloatingChatFrame_OnMouseScroll)
-			if not cf:IsMouseWheelEnabled() then
-				cf:EnableMouseWheel(true)
-			end
-		else
-			cf:SetScript("OnMouseWheel", nil)
-			if cf:IsMouseWheelEnabled() then
-				cf:EnableMouseWheel(false)
-			end
-		end
-	end
-	for index,name in ipairs(self.TempChatFrames) do
-		local cf = _G[name]
-		if GetCVarBool("chatMouseScroll") then
-			cf:SetScript("OnMouseWheel", FloatingChatFrame_OnMouseScroll)
-			if not cf:IsMouseWheelEnabled() then
-				cf:EnableMouseWheel(true)
-			end
-		else
-			cf:SetScript("OnMouseWheel", nil)
-			if cf:IsMouseWheelEnabled() then
-				cf:EnableMouseWheel(false)
-			end
-		end
-	end
+	for frame, state in pairs(previous) do restore(frame, state) end
 end
 
 function mod:Info()

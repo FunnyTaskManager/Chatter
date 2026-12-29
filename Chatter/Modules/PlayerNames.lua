@@ -17,17 +17,11 @@ local GetQuestDifficultyColor = _G.GetQuestDifficultyColor
 local GetChannelName = _G.GetChannelName
 local GetFriendInfo = _G.GetFriendInfo
 local GetGuildRosterInfo = _G.GetGuildRosterInfo
-local GetGuildRosterSelection = _G.GetGuildRosterSelection
-local GetGuildRosterShowOffline = _G.GetGuildRosterShowOffline
 local GetNumFriends = _G.GetNumFriends
 local GetNumGuildMembers = _G.GetNumGuildMembers
-local GetNumPartyMembers = _G.GetNumPartyMembers
-local GetNumRaidMembers = _G.GetNumRaidMembers
 local GetNumWhoResults = _G.GetNumWhoResults
 local GetWhoInfo = _G.GetWhoInfo
 local GuildRoster = _G.GuildRoster
-local SetGuildRosterSelection = _G.SetGuildRosterSelection
-local SetGuildRosterShowOffline = _G.SetGuildRosterShowOffline
 local UnitClass = _G.UnitClass
 local UnitExists = _G.UnitExists
 local UnitIsFriend = _G.UnitIsFriend
@@ -93,7 +87,7 @@ local localizedToSystemClass = {} -- gets initialized in OnInit
 local origUnitClass = UnitClass
 local function UnitClass(unit)	-- Hook UnitClass for calls below so that we can autodiscover
 	local loc,sys = origUnitClass(unit)
-	if sys and mod.db.global.classes[sys] then
+	if sys and loc then
 		mod.db.global.classes[sys] = loc
 		localizedToSystemClass[loc] = sys
 	end
@@ -107,17 +101,24 @@ do
 		local word = text:sub(pos)
 		if #word == 0 then return end
 		local cf = ChatEdit_GetActiveWindow()
+		if not cf then return end
 		local channel = cf:GetAttribute("chatType")
 		if channel == "CHANNEL" then
-			channel = select(2, GetChannelName(cf:GetAttribute("channelTarget"))):lower()
+			local _, name = GetChannelName(cf:GetAttribute("channelTarget") or 0)
+			if not name then return end
+			channel = strlower(name)
 		elseif channel == "OFFICER" then
 			channel = "GUILD"
-		elseif channel == "RAID_WARNING" or channel == "RAID_LEADER" or channel == "BATTLEGROUND" or channel == "BATTLEGROUND_LEADER" then
+		elseif channel == "INSTANCE_CHAT" or channel == "INSTANCE_CHAT_LEADER" then
+			channel = IsInRaid(LE_PARTY_CATEGORY_INSTANCE) and "RAID" or "PARTY"
+		elseif channel == "PARTY_LEADER" then
+			channel = "PARTY"
+		elseif channel == "RAID_WARNING" or channel == "RAID_LEADER" then
 			channel = "RAID"
 		end
 		if channels[channel] then
 			for k, v in pairs(channels[channel]) do
-				if k:lower():match("^" .. word:lower()) then
+				if strlower(k):find(strlower(word), 1, true) == 1 then
 					tinsert(t, k)
 				end
 			end
@@ -235,14 +236,15 @@ function mod:OnInitialize()
 		end
 	end
 	
-	if self.db.global and self.db.global.names then
-		self.db.global.names = nil	-- get rid of old data
+	for sys, loc in pairs(self.db.global.classes) do
+		localizedToSystemClass[loc] = sys
 	end
-	
-	-- create reverse map of classes (localized -> system)
-	for sys,loc in pairs(self.db.global.classes) do
-		localizedToSystemClass[loc]=sys
+	for _, classes in ipairs({LOCALIZED_CLASS_NAMES_MALE or {}, LOCALIZED_CLASS_NAMES_FEMALE or {}}) do
+		for sys, loc in pairs(classes) do
+			localizedToSystemClass[loc] = sys
+		end
 	end
+	UnitClass("player")
 end
 
 function mod:Decorate(frame)
@@ -253,11 +255,9 @@ end
 
 
 function mod:OnEnable()
-	self:RegisterEvent("RAID_ROSTER_UPDATE")
-	self:RegisterEvent("PARTY_MEMBERS_CHANGED")
+	self:RegisterEvent("GROUP_ROSTER_UPDATE")
 	self:RegisterEvent("WHO_LIST_UPDATE")
 	self:RegisterEvent("PLAYER_TARGET_CHANGED")
-	self:RegisterEvent("CHAT_MSG_SYSTEM", "WHO_LIST_UPDATE")
 	self:RegisterEvent("FRIENDLIST_UPDATE")
 	self:RegisterEvent("GUILD_ROSTER_UPDATE")
 	self:RegisterEvent("CHAT_MSG_CHANNEL_JOIN")
@@ -269,8 +269,10 @@ function mod:OnEnable()
 	if IsInGuild() then
 		GuildRoster()
 	end
-	self:RAID_ROSTER_UPDATE()
-	self:PARTY_MEMBERS_CHANGED()
+	wipeCache()
+	self:GROUP_ROSTER_UPDATE()
+	self:FRIENDLIST_UPDATE()
+	self:GUILD_ROSTER_UPDATE()
 
 	for i = 1, NUM_CHAT_WINDOWS do
 		local cf = _G["ChatFrame" .. i]
@@ -305,17 +307,17 @@ function mod:ClearCustomClassColorCache()
 end
 
 function mod:AddPlayer(name, class, level, save)
-	if name and class and class ~= UNKNOWN then
+	if name and name ~= "" and class and class ~= UNKNOWN then
 		if save or self.db.realm.names[name] then	-- if we already have an entry saved from elsewhere, we update it regardless of the requested "save" type - nothing else makes sense
 			self.db.realm.names[name] = self.db.realm.names[name] or {}
 			self.db.realm.names[name].class = class
-			if level and level ~= 0 then
+			if type(level) == "number" and level > 0 then
 				self.db.realm.names[name].level = level
 			end
 		else
 			local_names[name] = local_names[name] or {}
 			local_names[name].class = class
-			if level and level ~= 0 then
+			if type(level) == "number" and level > 0 then
 				local_names[name].level = level
 			end
 		end
@@ -352,7 +354,7 @@ function mod:GUILD_ROSTER_UPDATE(evt)
 	end
 	for i = 1, n do
 		local name, _, _, level, _, _, _, _, online, _, class = GetGuildRosterInfo(i)
-		if online then
+		if name and online then
 			channels.GUILD[name] = name
 		end
 		self:AddPlayer(name, class, level, self.db.profile.saveGuild)
@@ -365,38 +367,39 @@ end
 ]]
 
 function mod:GUILD_ROSTER_UPDATE(evt)
+	wipe(channels.GUILD)
 	if not IsInGuild() then return end
-	wipe( channels.GUILD )
 	for i = 1, GetNumGuildMembers() do 
 		local name, _, _, level, _, _, _, _, online, _, class = GetGuildRosterInfo(i) 
-		if online then 
+		if name and online then
 			channels.GUILD[name] = name 
 		end 
 		self:AddPlayer(name, class, level, self.db.profile.saveGuild) 
 	end 
 end 
 
-function mod:RAID_ROSTER_UPDATE(evt)
+function mod:GROUP_ROSTER_UPDATE()
 	wipe(channels.RAID)
-
-	for i = 1, GetNumRaidMembers() do
-		local n, _, _, l, _, c = GetRaidRosterInfo(i)
-		if n and c and l then
-			channels.RAID[n] = true
-			self:AddPlayer(n, c, l, self.db.profile.saveParty)
-		end
-	end
-end
-
-function mod:PARTY_MEMBERS_CHANGED(evt)
 	wipe(channels.PARTY)
-	
-	for i = 1, GetNumPartyMembers() do
-		local n = UnitName("party" .. i)
-		local _, c = UnitClass("party" .. i)
-		local l = UnitLevel("party" .. i)
-		channels.PARTY[n] = true
-		self:AddPlayer(n, c, l, self.db.profile.saveParty)
+	if IsInRaid() then
+		for i = 1, GetNumGroupMembers() do
+			local name, _, _, level, _, class = GetRaidRosterInfo(i)
+			if name then
+				channels.RAID[name] = true
+				self:AddPlayer(name, class, level, self.db.profile.saveParty)
+			end
+		end
+	else
+		for i = 1, GetNumSubgroupMembers() do
+			local unit = "party" .. i
+			local name, realm = UnitName(unit)
+			if name then
+				if realm and realm ~= "" then name = name .. "-" .. realm:gsub(" ", "") end
+				local _, class = UnitClass(unit)
+				channels.PARTY[name] = true
+				self:AddPlayer(name, class, UnitLevel(unit), self.db.profile.saveParty)
+			end
+		end
 	end
 end
 
@@ -426,23 +429,31 @@ function mod:WHO_LIST_UPDATE(evt)
 end
 
 function mod:CHAT_MSG_CHANNEL_JOIN(evt, _, name, _, _, _, _, _, _, chan)
-	channels[chan:lower()] = channels[chan:lower()] or {}
-	channels[chan:lower()][name] = true
+	if not name or not chan or chan == "" then return end
+	local key = strlower(chan)
+	channels[key] = channels[key] or {}
+	channels[key][name] = true
 end
 
 function mod:CHAT_MSG_CHANNEL_LEAVE(evt, _, name, _, _, _, _, _, _, chan)
-	if not channels[chan:lower()] then return end
-	channels[chan:lower()][name] = nil
+	if not name or not chan then return end
+	local key = strlower(chan)
+	if channels[key] then channels[key][name] = nil end
 end
 
-local function changeName(msgHeader, name, extra, msgCnt,displayName, msgBody)
-	if name ~= player then
-		if emphasizeSelfInText then
-			msgBody = msgBody:gsub("("..player..")" , "|cffffff00>|r%1|cffffff00<|r"):gsub("("..player:lower()..")" , "|cffffff00>|r%1|cffffff00<|r")
-		end
-		if colorSelfInText then
-			msgBody = msgBody:gsub("("..player..")" , "|cffff0000%1|r"):gsub("("..player:lower()..")" , "|cffff0000%1|r")
-		end
+local function markPlayer(text)
+	local function highlight(word)
+		if strlower(word) ~= strlower(player) then return word end
+		if colorSelfInText then word = "|cffff0000" .. word .. "|r" end
+		if emphasizeSelfInText then word = "|cffffff00>|r" .. word .. "|cffffff00<|r" end
+		return word
+	end
+	return (text:gsub("[%w\128-\255]+", highlight))
+end
+
+local function changeName(msgHeader, name, extra, msgCnt, displayName, msgBody)
+	if name ~= player and (emphasizeSelfInText or colorSelfInText) then
+		msgBody = Chatter:MapText(msgBody, markPlayer)
 	end
 
 	if not strmatch( displayName, "|cff" ) then
@@ -505,7 +516,7 @@ function mod:ColorName( name )
 end
 
 function mod:AddMessage(frame, text, ...)
-	if text and type(text) == "string" then 
+	if not Chatter.loading and type(text) == "string" then
 		text = text:gsub("(|Hplayer:([^|:]+)([:%d+]*)([^|]*)|h%[([^%]]+)%]|h)(.-)$", changeName)
 	end
 	return self.hooks[frame].AddMessage(frame, text, ...)

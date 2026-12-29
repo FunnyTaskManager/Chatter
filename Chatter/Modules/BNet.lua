@@ -64,30 +64,28 @@ function mod:GetOptions()
 			order=103,
 			name = L["Test"],
 			type = "execute",
-			func = function() BNToastFrame_AddToast(BN_TOAST_TYPE_NEW_INVITE or 5) end,
+			func = function() if BNToastFrame_AddToast then BNToastFrame_AddToast(BN_TOAST_TYPE_NEW_INVITE or 5) end end,
 		}
 	}
 	return options
 end
 
 
-function mod:UpdateToastOffsets()
-	if self:IsEnabled() then
-		local cf = DEFAULT_CHAT_FRAME
-		local bside = cf.buttonSide
-		local cfTop = cf.buttonFrame:GetTop() or 0
-		local bnH = BNToastFrame:GetHeight() or 0
-		local offscreen = cfTop + bnH + BN_TOAST_TOP_OFFSET + BN_TOAST_TOP_BUFFER > GetScreenHeight();
-		BN_TOAST_LEFT_OFFSET = 1 + self.db.profile.toastx
-		if bside == "right" then
-			BN_TOAST_RIGHT_OFFSET = -1 + self.db.profile.toastx
-		end
-		BN_TOAST_TOP_OFFSET = 40 + self.db.profile.toasty
-		if offscreen then
-			BN_TOAST_BOTTOM_OFFSET = -12 + self.db.profile.toasty
-		end
+local offsets
+local function updateAnchor()
+	local frame = DEFAULT_CHAT_FRAME.buttonFrame
+	if frame and frame:GetTop() and BNToastFrame and BNToastFrame_UpdateAnchor then
 		BNToastFrame_UpdateAnchor(true)
 	end
+end
+
+function mod:UpdateToastOffsets()
+	if not self:IsEnabled() or not offsets then return end
+	BN_TOAST_LEFT_OFFSET = offsets.left + self.db.profile.toastx
+	BN_TOAST_RIGHT_OFFSET = offsets.right + self.db.profile.toastx
+	BN_TOAST_TOP_OFFSET = offsets.top + self.db.profile.toasty
+	BN_TOAST_BOTTOM_OFFSET = offsets.bottom + self.db.profile.toasty
+	updateAnchor()
 end
 
 function mod:OnInitialize()
@@ -96,23 +94,28 @@ end
 
 function mod:OnDisable()
 	self:UnhookAll()
-	BN_TOAST_TOP_OFFSET = 40
-	BN_TOAST_BOTTOM_OFFSET = -12
-	BN_TOAST_RIGHT_OFFSET = -1
-	BN_TOAST_LEFT_OFFSET = 1
-	BN_TOAST_TOP_BUFFER = 20
-	BN_TOAST_MAX_LINE_WIDTH = 196
+	if offsets then
+		BN_TOAST_LEFT_OFFSET, BN_TOAST_RIGHT_OFFSET = offsets.left, offsets.right
+		BN_TOAST_TOP_OFFSET, BN_TOAST_BOTTOM_OFFSET = offsets.top, offsets.bottom
+		offsets = nil
+		updateAnchor()
+	end
+end
+
+function mod:Decorate(frame)
+	if not self:IsHooked(frame, "AddMessage") then self:RawHook(frame, "AddMessage", true) end
 end
 
 function mod:OnEnable()
-	for i = 1, NUM_CHAT_WINDOWS do
-		local cf = _G["ChatFrame" .. i]
-		if cf ~= COMBATLOG then
-			self:RawHook(cf, "AddMessage", true)
-		end
+	Chatter:ForEachChatFrame(function(frame) self:Decorate(frame) end)
+	if BNToastFrame and BNToastFrame_Close then
+		offsets = {
+			left = BN_TOAST_LEFT_OFFSET or 1, right = BN_TOAST_RIGHT_OFFSET or -1,
+			top = BN_TOAST_TOP_OFFSET or 40, bottom = BN_TOAST_BOTTOM_OFFSET or -12,
+		}
+		self:SecureHook("BNToastFrame_Close")
+		self:UpdateToastOffsets()
 	end
-	self:SecureHook("BNToastFrame_Close")
-	self:UpdateToastOffsets()
 end
 
 function mod:BNToastFrame_Close()
@@ -120,9 +123,9 @@ function mod:BNToastFrame_Close()
 end
 
 function mod:ParseLinks(text)
-	if not text then return nil end
+	if type(text) ~= "string" or Chatter.loading then return text end
 	if mod.db.profile.showToast then return text end
-	text = gsub(text, "(|TInterface(.*)ToastIcons.tga([:%d]*)|t)", "")
+	text = gsub(text, "(|TInterface([^|]-)ToastIcons%.tga([:%d]*)|t)", "")
 	return text
 end
 

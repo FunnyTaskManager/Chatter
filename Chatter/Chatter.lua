@@ -18,11 +18,7 @@ local options = {
 					type = "execute",
 					name = L["Standalone Config"],
 					desc = L["Open a standalone config window. You might consider installing |cffffff00BetterBlizzOptions|r to make the Blizzard UI options panel resizable."],
-					func = function()
-						InterfaceOptionsFrame:Hide()
-						AceConfigDialog:SetDefaultSize("Chatter", 500, 550)
-						AceConfigDialog:Open("Chatter")
-					end
+					func = function() Chatter:OpenConfig("config") end
 				}
 			}
 		},
@@ -31,7 +27,7 @@ local options = {
 			guiHidden = true,
 			name = L["Configure"],
 			desc = L["Configure"],
-			func = Chatter.OpenConfig
+			func = function() Chatter:OpenConfig("config") end
 		},
 		modules = {
 			type = "group",
@@ -69,6 +65,73 @@ Chatter:SetDefaultModuleState(false)
 
 local optionFrames = {}
 local ACD3 = LibStub("AceConfigDialog-3.0")
+
+function Chatter:ChannelName(name)
+	if type(name) ~= "string" or name == "" then return end
+	return (name:gsub("%s+%-%s+.*$", ""))
+end
+
+function Chatter:MapText(text, transform)
+	local parts, pos = {}, 1
+	while true do
+		local first, last, tag = text:find("|([HKTActr|])", pos)
+		if not first then break end
+		if first > pos then parts[#parts + 1] = transform(text:sub(pos, first - 1)) end
+		if tag == "H" then
+			local middle = text:find("|h", last + 1, true)
+			last = middle and select(2, text:find("|h", middle + 2, true))
+		elseif tag == "T" or tag == "A" or tag == "K" then
+			last = select(2, text:find("|" .. tag:lower(), last + 1, true))
+		elseif tag == "c" and text:sub(last + 1, last + 8):match("^%x%x%x%x%x%x%x%x$") then
+			last = last + 8
+		end
+		if not last then last = #text end
+		parts[#parts + 1] = text:sub(first, last)
+		pos = last + 1
+	end
+	if pos <= #text then parts[#parts + 1] = transform(text:sub(pos)) end
+	return table.concat(parts)
+end
+
+function Chatter:RejectChatCommand(box, command, reason)
+	if box and box.chatFrame and box == ChatEdit_GetActiveWindow() then
+		local text = box:GetText()
+		if (text:match("^/%S+") or ""):lower() == command then
+			local draft = { box = box, text = text, cursor = box:GetCursorPosition() }
+			self.rejectedDraft = draft
+			C_Timer.After(0, function()
+				if self.rejectedDraft == draft then self:RestoreChatDraft(box) end
+			end)
+		end
+	end
+	self:Print(command, reason)
+end
+
+function Chatter:RestoreChatDraft(box)
+	local draft = self.rejectedDraft
+	self.rejectedDraft = nil
+	if not draft or draft.box ~= box or ChatEdit_GetActiveWindow() or box:GetText() ~= "" then return end
+	ChatEdit_ActivateChat(box)
+	box:SetText(draft.text)
+	box:SetCursorPosition(draft.cursor)
+end
+
+function Chatter:ReplayHistory(callback, ...)
+	local previous = self.loading
+	self.loading = true
+	local ok, err = pcall(callback, ...)
+	self.loading = previous
+	if not ok then error(err, 0) end
+end
+
+function Chatter:ForEachChatFrame(callback, combatLog)
+	for _, name in ipairs(CHAT_FRAMES) do
+		local frame = _G[name]
+		if frame and (combatLog or (frame ~= COMBATLOG and not IsCombatLog(frame))) then
+			callback(frame)
+		end
+	end
+end
 
 function Chatter:OnInitialize()
 	self.db = LibStub("AceDB-3.0"):New("ChatterDB", defaults, "Default")
@@ -148,7 +211,7 @@ function Chatter:OnInitialize()
 	
 	self:AddMenuHook(self, {
 		text = L["Chatter Settings"],
-		func = Chatter.OpenConfig,
+		func = function() Chatter:OpenConfig() end,
 		notCheckable = 1
 	})
 	self:SecureHook("FCF_Tab_OnClick")
@@ -166,15 +229,16 @@ do
 		menuHooks[module] = nil
 	end
 	
-	function Chatter:FCF_Tab_OnClick(...)
+	function Chatter:FCF_Tab_OnClick(tab, button, ...)
+		if button ~= "RightButton" or not DropDownList1:IsShown() then return end
 		for module, v in pairs(menuHooks) do
 			local menu
 			if type(v) == "table" then
 				menu = v
 			else
-				menu = module[v](module, ...)
+				menu = module[v](module, tab, button, ...)
 			end
-			UIDropDownMenu_AddButton(menu)
+			if menu then UIDropDownMenu_AddButton(menu, 1) end
 		end
 	end
 end
@@ -183,38 +247,40 @@ function Chatter:FCF_OpenTemporaryWindow(chatType, chatTarget, sourceChatFrame, 
 	local frame
 	for _, name in ipairs(CHAT_FRAMES) do
 		local cf = _G[name]
-		if cf.isTemporary and cf.inUse and cf.chatType == chatType and cf.chatTarget == chatTarget then
+		if cf and cf.isTemporary and cf.inUse and cf.chatType == chatType and cf.chatTarget == chatTarget then
 			frame = cf
 			break
 		end
 	end
 	if frame then
 		for k, v in self:IterateModules() do
-			if not frame.isDecorated then
+			if not frame.chatterDecorated then
 				v:AddTempChat(frame:GetName())
 			end
-			if v:IsEnabled() and not frame.isDecorated then
+			if v:IsEnabled() and not frame.chatterDecorated then
 				v:Decorate(frame)
 			end
 			if v:IsEnabled() then
 				v:Popout(frame,sourceChatFrame or DEFAULT_CHAT_FRAME)
 			end
-			v:AlwaysDecorate(frame)
+			v:AlwaysDecorate(frame, sourceChatFrame)
 		end
-		frame.isDecorated = true
+		frame.chatterDecorated = true
 	end
-	FCFDock_ForceReanchoring(GENERAL_CHAT_DOCK)
+	if frame then FCFDock_ForceReanchoring(GENERAL_CHAT_DOCK) end
 end
 
 function Chatter:OpenConfig(input)
-	if input == "config" or not InterfaceOptionsFrame:IsResizable() then
+	local panel = SettingsPanel or InterfaceOptionsFrame
+	if input == "config" or not panel or not InterfaceOptionsFrame_OpenToCategory or InCombatLockdown()
+		or (not SettingsPanel and not panel:IsResizable()) then
 		options.args.defaultArgs.guiHidden = true
-		InterfaceOptionsFrame:Hide()
+		if panel and panel:IsShown() and not InCombatLockdown() then HideUIPanel(panel) end
 		AceConfigDialog:SetDefaultSize("Chatter", 500, 550)
 		AceConfigDialog:Open("Chatter")
 	else
-		InterfaceOptionsFrame_OpenToCategory(Chatter.lastConfig)
 		options.args.defaultArgs.guiHidden = false
+		if not SettingsPanel and self.lastConfig then InterfaceOptionsFrame_OpenToCategory(self.lastConfig) end
 		InterfaceOptionsFrame_OpenToCategory(optFrame)
 	end
 end
@@ -236,15 +302,19 @@ do
 end
 
 function Chatter:UpdateConfig()
+	if not self:IsEnabled() then return end
 	for k, v in self:IterateModules() do
 		if v:IsEnabled() then
 			v:Disable()
+		end
+		if self.db.profile.modules[k] ~= false then
 			v:Enable()
 		end
 	end
 end
 
 function Chatter:OnEnable()
+	self:SecureHook("ChatEdit_OnEnterPressed", "RestoreChatDraft")
 	if not self.db.profile.welcomeMessaged then
 		self:Print(L["Welcome to Chatter! Type /chatter to configure."])
 		self.db.profile.welcomeMessaged = true
@@ -262,4 +332,5 @@ function Chatter:OnEnable()
 end
 
 function Chatter:OnDisable()
+	self.rejectedDraft = nil
 end

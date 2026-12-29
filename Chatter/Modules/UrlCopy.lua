@@ -91,7 +91,7 @@ do
 		}
 	}
 	local events = {
-		"CHAT_MSG_BATTLEGROUND", "CHAT_MSG_BATTLEGROUND_LEADER",
+		"CHAT_MSG_INSTANCE_CHAT", "CHAT_MSG_INSTANCE_CHAT_LEADER",
 		"CHAT_MSG_CHANNEL", "CHAT_MSG_EMOTE",
 		"CHAT_MSG_GUILD", "CHAT_MSG_OFFICER",
 		"CHAT_MSG_PARTY", "CHAT_MSG_RAID",
@@ -106,15 +106,7 @@ do
 		for _,event in ipairs(events) do
 			ChatFrame_AddMessageEventFilter(event, self.filterFunc)
 		end
-		for i = 1, NUM_CHAT_WINDOWS do
-			self:Decorate(_G["ChatFrame" .. i])
-		end
-		for index,name in ipairs(self.TempChatFrames) do
-			local cf = _G[name]
-			if cf then
-				self:Decorate(cf)
-			end
-		end
+		Chatter:ForEachChatFrame(function(frame) self:Decorate(frame) end)
 	end
 	function mod:OnDisable()
 		for _,event in ipairs(events) do
@@ -125,14 +117,21 @@ end
 
 do
 	local tokennum, matchTable = 1, {}
-	mod.filterFunc = function(frame, event, msg, ...)
-		if not msg then return false, msg, ... end
+	local function LinkText(text)
+		if not text:find("[%.:@]") then return text end
 		for i, v in ipairs(patterns) do
-			msg = gsub(msg, v.pattern, v.matchfunc)
+			text = gsub(text, v.pattern, v.matchfunc)
 		end
-		for k,v in pairs(matchTable) do
-			msg = gsub(msg, k, v)
+		for k, v in pairs(matchTable) do
+			text = gsub(text, k, v)
 			matchTable[k] = nil
+		end
+		return text
+	end
+
+	mod.filterFunc = function(frame, event, msg, ...)
+		if type(msg) == "string" and msg:find("[%.:@]") then
+			msg = Chatter:MapText(msg, LinkText)
 		end
 		return false, msg, ...
 	end
@@ -151,22 +150,18 @@ StaticPopupDialogs["ChatterUrlCopyDialog"] = {
 	text = "URL - Ctrl-C to copy",
 	button2 = CLOSE,
 	hasEditBox = 1,
-	hasWideEditBox = 1,
-	OnShow = function()
-		local editBox = _G[this:GetName().."WideEditBox"]
-		if editBox then
-			editBox:SetText(currentLink)
-			editBox:SetFocus()
-			editBox:HighlightText(0)
-		end
-		local button = _G[this:GetName().."Button2"]
-		if button then
-			button:ClearAllPoints()
-			button:SetWidth(200)
-			button:SetPoint("CENTER", editBox, "CENTER", 0, -30)
-		end
+	OnShow = function(self)
+		local editBox = self.editBox
+		editBox:SetMaxLetters(1024)
+		editBox:SetText(currentLink or "")
+		editBox:SetFocus()
+		editBox:HighlightText()
 	end,
-	EditBoxOnEscapePressed = function() this:GetParent():Hide() end,
+	OnHide = function(self)
+		self.editBox:SetText("")
+		currentLink = nil
+	end,
+	EditBoxOnEscapePressed = function(self) self:GetParent():Hide() end,
 	timeout = 0,
 	whileDead = 1,
 	hideOnEscape = 1,
@@ -248,11 +243,11 @@ end
 
 
 function mod:Decorate(frame)
-	self:SecureHookScript(frame, "OnHyperlinkClick")
+	if not self:IsHooked(frame, "OnHyperlinkClick") then self:SecureHookScript(frame, "OnHyperlinkClick") end
 end
 
 function mod:OnHyperlinkClick(frame, link)
-	if sub(link, 1, 12) == "player::url:" then
+	if type(link) == "string" and sub(link, 1, 12) == "player::url:" then
 		currentLink = sub(link, 13)
 		currentLink = mangleLinkForVoiceChat(currentLink)
 

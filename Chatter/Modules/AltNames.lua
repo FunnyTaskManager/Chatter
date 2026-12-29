@@ -5,13 +5,10 @@ mod.modName = L["Alt Linking"]
 local NAMES
 local GUILDNOTES
 local pairs = _G.pairs
-local select = _G.select
 local setmetatable = _G.setmetatable
-local tinsert = _G.tinsert
-local tremove = _G.tremove
 local type = _G.type
 local unpack = _G.unpack
-local strlower= _G.string.lower
+local strlower = _G.strlower
 local gmatch = _G.string.gmatch
 
 local leftBracket, rightBracket
@@ -131,42 +128,30 @@ end
 
 
 
-local accept = function(self, char)
-	local editBox = _G[this:GetParent():GetName().."EditBox"]
-	local main = editBox:GetText()
-	mod:AddAlt(char, main)
-	this:GetParent():Hide()
+local function accept(dialog, char)
+	if char then mod:AddAlt(char, dialog.editBox:GetText()) end
 end
 
 StaticPopupDialogs['MENUITEM_SET_MAIN'] = {
 	text		= L["Who is %s's main?"],
-	button1		= TEXT(ACCEPT),
-	button2		= TEXT(CANCEL),
+	button1		= ACCEPT,
+	button2		= CANCEL,
 	hasEditBox	= 1,
 	maxLetters	= 128,
 	exclusive	= 0,
-	OnShow = function()
-		_G[this:GetName().."EditBox"]:SetFocus()
-	end,
-	OnHide = function()
-		if ( _G[this:GetName().."EditBox"]:IsShown() ) then
-			_G[this:GetName().."EditBox"]:SetFocus();
-		end
-		_G[this:GetName().."EditBox"]:SetText("");
-	end,
+	OnShow = function(self) self.editBox:SetFocus() end,
+	OnHide = function(self) self.editBox:SetText("") end,
 	OnAccept = accept,
-	EditBoxOnEnterPressed = accept,
-	EditBoxOnEscapePressed = function() this:GetParent():Hide() end,
+	EditBoxOnEnterPressed = function(self, char)
+		local dialog = self:GetParent()
+		accept(dialog, char)
+		dialog:Hide()
+	end,
+	EditBoxOnEscapePressed = function(self) self:GetParent():Hide() end,
 	timeout = 0,
 	whileDead = 1,
 	hideOnEscape = 1
 }	
-
-UnitPopupButtons["SET_MAIN"] = {
-	text = L["Set Main"],
-	dist = 0,
-	func = mod.GetMainName
-}
 
 function mod:OnInitialize()
 	self.db = Chatter.db:RegisterNamespace("AltLinks", defaults)
@@ -180,65 +165,46 @@ end
 
 function mod:OnEnable()
 	NAMES = self.db.realm
-	UnitPopupButtons["SET_MAIN"].func = self.GetMainName
-	tinsert(UnitPopupMenus["SELF"], 	#UnitPopupMenus["SELF"] - 1,	"SET_MAIN")
-	tinsert(UnitPopupMenus["PLAYER"], 	#UnitPopupMenus["PLAYER"] - 1,	"SET_MAIN")
-	tinsert(UnitPopupMenus["FRIEND"],	#UnitPopupMenus["FRIEND"] - 1,	"SET_MAIN")
-	tinsert(UnitPopupMenus["PARTY"], 	#UnitPopupMenus["PARTY"] - 1,	"SET_MAIN")
 	self:SecureHook("UnitPopup_ShowMenu")
 
 	leftBracket, rightBracket = self.db.profile.leftBracket, self.db.profile.rightBracket
 	
 	mod:EnableGuildNotes(mod.db.profile.guildNotes)
 	
-	for i = 1, NUM_CHAT_WINDOWS do
-		local cf = _G["ChatFrame" .. i]
-		if cf ~= COMBATLOG then
-			self:RawHook(cf, "AddMessage", true)
-		end
-	end
-	for index,name in ipairs(self.TempChatFrames) do
-		local cf = _G[name]
-		if cf then
-			self:RawHook(cf, "AddMessage", true)
-		end
-	end
+	Chatter:ForEachChatFrame(function(frame) self:Decorate(frame) end)
 	self.colorMod = Chatter:GetModule("Player Class Colors")
 end
 
-local types = {"SELF", "PLAYER", "FRIEND", "PARTY"}
+local types = {SELF = true, PLAYER = true, FRIEND = true, PARTY = true}
 function mod:OnDisable()
-	for j = 1, #types do
-		local t = types[j]
-		for i = 1, #UnitPopupMenus[t] do
-			if UnitPopupMenus[t][i] == "SET_MAIN" then
-				tremove(UnitPopupMenus[t], i)
-				break
-			end
-		end
-	end
 	mod:EnableGuildNotes(false)
 end
 
 
-function mod.GetMainName()
-	local alt = UIDROPDOWNMENU_INIT_MENU.name
+function mod.GetMainName(button, alt)
+	if not alt or not mod:IsEnabled() then return end
 	local popup = StaticPopup_Show("MENUITEM_SET_MAIN", alt)
 	if popup then 
 		popup.data = alt 
-		local editbox = getglobal(popup:GetName().."EditBox")
+		local editbox = popup.editBox
 		editbox:SetText(NAMES[alt] or GUILDNOTES[alt] or "")
 		editbox:HighlightText()
 	end
 end
 
-function mod:UnitPopup_ShowMenu(dropdownMenu, which, unit, name, userData, ...)
-	for i=1, UIDROPDOWNMENU_MAXBUTTONS do
-		local button = _G["DropDownList"..UIDROPDOWNMENU_MENU_LEVEL.."Button"..i];
-		if button.value == "SET_MAIN" then
-		    button.func = UnitPopupButtons["SET_MAIN"].func
-		end
+function mod:UnitPopup_ShowMenu(dropdownMenu, which, unit, name)
+	if UIDROPDOWNMENU_MENU_LEVEL ~= 1 or not types[which] or InCombatLockdown() then return end
+	local alt = dropdownMenu.name or name
+	if not alt or alt == "" or alt == UNKNOWN then return end
+	if dropdownMenu.server and dropdownMenu.server ~= "" then
+		alt = alt .. "-" .. dropdownMenu.server:gsub(" ", "")
 	end
+	UIDropDownMenu_AddButton({
+		text = L["Set Main"],
+		notCheckable = true,
+		arg1 = alt,
+		func = self.GetMainName,
+	}, 1)
 end
 
 function mod:AddAlt(alt, main)
@@ -269,9 +235,9 @@ local function pName(msg, name)
 end
 
 function mod:AddMessage(frame, text, ...)
-	if text and type(text) == "string" then 
+	if not Chatter.loading and type(text) == "string" then
 		--text = text:gsub("(|Hplayer:([^:]+)[:%d+]*|h.-|h)", pName)
-		text = text:gsub("(|Hplayer:([^:]+).-|h.-|h)", pName)
+		text = text:gsub("(|Hplayer:([^:|]+)[^|]*|h.-|h)", pName)
 	end
 	return self.hooks[frame].AddMessage(frame, text, ...)
 end
@@ -298,7 +264,7 @@ function mod:GUILD_ROSTER_UPDATE(event,arg1)
 	-- arg1 gets set for SOME changes to the guild, but notably not for player notes.. doh  (unless you're the one editing them yourself)
 	-- we force a scan when the guild frame is actually visible (i.e. when we know the player is actually interested in seeing changes)
 	-- i'd like to be able to not have the guildframe check there, but there's plenty of stupid-ass addons that spam GuildRoster() every 10/15/20 seconds, so ... no.
-	if arg1 or GuildFrame:IsVisible() or doscan then
+	if arg1 or (GuildFrame and GuildFrame:IsVisible()) or doscan then
 		doscan=false
 		mod:ScanGuildNotes()
 	end

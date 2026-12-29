@@ -3,10 +3,8 @@ local L = LibStub("AceLocale-3.0"):GetLocale("Chatter")
 mod.modName = L["Channel Names"]
 
 local gsub = _G.string.gsub
-local find = _G.string.find
 local pairs = _G.pairs
 local loadstring = _G.loadstring
-local tostring = _G.tostring
 local GetChannelList = _G.GetChannelList
 local select = _G.select
 
@@ -24,8 +22,8 @@ local defaults = {
 			[L["Raid Leader"]] = "[RL]",
 			[L["Raid Warning"]] = "[RW]",
 			[L["LookingForGroup"]] = "[LFG]",
-			[L["Battleground"]] = "[BG]",
-			[L["Battleground Leader"]] = "[BL]",
+			[INSTANCE_CHAT] = "[I]",
+			[INSTANCE_CHAT_LEADER] = "[IL]",
 			-- Not localized here intentionally
 			["Whisper From"] = "[W:From]",
 			["Whisper To"] = "[W:To]",
@@ -54,75 +52,48 @@ local options = {
 	}
 }
 
-local serverChannels = {}
-local function excludeChannels(...)
-	for i = 1, select("#", ...) do
-		local name = select(i, ...)
-		serverChannels[name] = true
-	end
-end
 local functions = {}
 
-local function addChannel(name)
-	options[name:gsub(" ", "_")] = {
+local function SetAlias(key, value)
+	if type(value) ~= "string" or not value:match("^function%(") then
+		functions[key] = nil
+		return true
+	end
+	local create = loadstring("return " .. value)
+	if not create then return false end
+	local success, fn = pcall(create)
+	if not success or type(fn) ~= "function" then return false end
+	functions[key] = fn
+	return true
+end
+
+local function AddChannel(name, key, order)
+	options["channel_" .. key:gsub(" ", "_")] = {
 		type = "input",
 		name = name,
 		desc = L["Replace this channel name with..."],
-		order = name:lower() == name and 101 or 98,
+		order = order,
 		get = function()
-			local v = mod.db.profile.channels[name]
-			return v == "" and " " or v
+			local value = mod.db.profile.channels[key]
+			return value == "" and " " or value
 		end,
-		set = function(info, v)
-			mod.db.profile.channels[name] = #v > 0 and v or nil
-			if v:match("^function%(") then
-				functions[name] = loadstring("return " .. v)()
-			else
-				functions[name] = nil
-			end
+		set = function(info, value)
+			if SetAlias(key, value) then mod.db.profile.channels[key] = #value > 0 and value or nil end
 		end
 	}
 end
 
 function mod:OnInitialize()
 	self.db = Chatter.db:RegisterNamespace("ChannelNames", defaults)
-	self.db.profile.customChannels = nil
-	for k, _ in pairs(self.db.profile.channels) do
-		addChannel(k)
-	end
-	excludeChannels(EnumerateServerChannels())
-	for k, v in pairs(serverChannels) do
-		addChannel(k)
-	end	
-	self:AddCustomChannels(GetChannelList())
-
-	for k, v in pairs(self.db.profile.channels) do
-		if v:match("^function%(") then
-			functions[k] = loadstring("return " .. v)()
-		end
-	end
 end
 
 function mod:AddCustomChannels(...)
 	for i = 1, select("#", ...), 2 do
-		local id, name = select(i, ...)
-		if not serverChannels[name] and not options[name:gsub(" ", "_")] then
-			options[name:gsub(" ", "_")] = {
-				type = "input",
-				name = name,
-				desc = L["Replace this channel name with..."],
-				order = id <= 4 and 98 or 101,
-				get = function()
-					local v = self.db.profile.channels[name:lower()]
-					return v == "" and " " or v
-				end,
-				set = function(info, v)
-					self.db.profile.channels[name:lower()] = #v > 0 and v or nil
-					if v:match("^function%(") then
-						functions[name:lower()] = loadstring("return " .. v)()
-					end
-				end
-			}
+		local id, label = select(i, ...)
+		local name = Chatter:ChannelName(label)
+		if name and type(id) == "number" then
+			local key = channels[name] and name or strlower(name)
+			AddChannel(name, key, id <= 4 and 98 or 101)
 		end
 	end
 end
@@ -135,56 +106,72 @@ end
 
 function mod:OnEnable()
 	channels = self.db.profile.channels
+	wipe(functions)
+	for key, value in pairs(channels) do
+		if type(key) == "string" then
+			AddChannel(key, key, strlower(key) == key and 101 or 98)
+			SetAlias(key, value)
+		end
+	end
+	self:AddCustomChannels(GetChannelList())
 	self:RegisterEvent("CHAT_MSG_CHANNEL_NOTICE")
-	for i = 1, NUM_CHAT_WINDOWS do
-		local cf = _G["ChatFrame" .. i]
-		if cf ~= COMBATLOG then
-			self:RawHook(cf, "AddMessage", true)
-		end
-	end
-	for index,name in ipairs(self.TempChatFrames) do
-		local cf = _G[name]
-		if cf then
-			self:RawHook(cf, "AddMessage", true)
-		end
-	end
+	Chatter:ForEachChatFrame(function(frame) self:Decorate(frame) end)
 end
 
 function mod:CHAT_MSG_CHANNEL_NOTICE()
 	self:AddCustomChannels(GetChannelList())
 end
 
+local function Alias(channel, fallback)
+	local key = channels[channel] and channel or strlower(channel)
+	if functions[key] then
+		local ok, value = pcall(functions[key], channel)
+		if ok and type(value) == "string" then return value end
+		return fallback
+	end
+	local value = channels[key]
+	if type(value) ~= "string" or value:match("^function%(") then return fallback end
+	return value
+end
+
 local function replaceChannel(origChannel, msg, num, channel)
-	local f = functions[channel] or functions[channel:lower()]
-	local newChannelName = f and f(channel) or channels[channel] or channels[channel:lower()] or msg
+	local newChannelName = Alias(channel, msg)
 	if newChannelName == empty_tag then return "" end
 	return ("|Hchannel:%s|h%s|h%s"):format(origChannel, newChannelName, mod.db.profile.addSpace and " " or "")
 end
 
 local function replaceChannelRW(msg, channel)
-	local f = functions[channel] or functions[channel:lower()]
-	local newChannelName = f and f(channel) or channels[channel] or channels[channel:lower()] or msg
+	local newChannelName = Alias(channel, msg)
 	return newChannelName .. (mod.db.profile.addSpace and " " or "")
 end
 
 function mod:AddMessage(frame, text, ...)
-	if not text then 
+	if Chatter.loading or type(text) ~= "string" then
 		return self.hooks[frame].AddMessage(frame, text, ...)
 	end
 	-- removed the start of check, since blizz timestamps inject themselves in front of the line
-	if (CHAT_TIMESTAMP_FORMAT) then
-		text = gsub(text, "|Hchannel:(%S-)|h(%[([%d. ]*)([^%]]+)%])|h ", replaceChannel)
-		text = gsub(text, "(%[(" .. L["Raid Warning"] .. ")%]) ", replaceChannelRW)
-	else
-		text = gsub(text, "^|Hchannel:(%S-)|h(%[([%d. ]*)([^%]]+)%])|h ", replaceChannel)
-		text = gsub(text, "^(%[(" .. L["Raid Warning"] .. ")%]) ", replaceChannelRW)
+	local first = text:find("|H", 1, true)
+	if first and text:sub(first, first + 9) == "|Hchannel:" then
+		text = gsub(text, "|Hchannel:(%S-)|h(%[([%d. ]*)([^%]]+)%])|h ", replaceChannel, 1)
+	elseif not first or text:find("[" .. L["Raid Warning"] .. "] ", 1, true) then
+		local prefix = first and text:sub(1, first - 1) or text
+		local suffix = first and text:sub(first) or ""
+		text = gsub(prefix, "(%[(" .. L["Raid Warning"] .. ")%]) ", replaceChannelRW, 1) .. suffix
 	end
-	text = gsub(text, L["To (|Hplayer.-|h):"], mod.db.profile.channels["Whisper To"] .. (mod.db.profile.addSpace and " %1:" or "%1:"))
-	text = gsub(text, L["(|Hplayer.-|h) whispers:"], mod.db.profile.channels["Whisper From"] .. (mod.db.profile.addSpace and " %1:" or "%1:"))
-	text = gsub(text, L["To (|HBNplayer.-|h):"], mod.db.profile.channels["BN Whisper To"] .. (mod.db.profile.addSpace and " %1:" or "%1:"))
-	text = gsub(text, L["To <Away>(|HBNplayer.-|h):"], mod.db.profile.channels["away BN Whisper To"] .. (mod.db.profile.addSpace and " %1:" or "%1:"))
-	text = gsub(text, L["To <Busy>(|HBNplayer.-|h):"], mod.db.profile.channels["busy BN Whisper To"] .. (mod.db.profile.addSpace and " %1:" or "%1:"))
-	text = gsub(text, L["(|HBNplayer.-|h) whispers:"], mod.db.profile.channels["BN Whisper From"] .. (mod.db.profile.addSpace and " %1:" or "%1:"))
+	local function whisper(pattern, key)
+		if not channels[key] then return end
+		text = gsub(text, L[pattern], function(link)
+			local tag = Alias(key, "")
+			if tag == empty_tag then return link .. ":" end
+			return tag .. (mod.db.profile.addSpace and " " or "") .. link .. ":"
+		end, 1)
+	end
+	whisper("To (|Hplayer.-|h):", "Whisper To")
+	whisper("(|Hplayer.-|h) whispers:", "Whisper From")
+	whisper("To (|HBNplayer.-|h):", "BN Whisper To")
+	whisper("To <Away>(|HBNplayer.-|h):", "away BN Whisper To")
+	whisper("To <Busy>(|HBNplayer.-|h):", "busy BN Whisper To")
+	whisper("(|HBNplayer.-|h) whispers:", "BN Whisper From")
 	return self.hooks[frame].AddMessage(frame, text, ...)
 end
 

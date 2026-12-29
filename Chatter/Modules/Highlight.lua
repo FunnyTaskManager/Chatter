@@ -19,7 +19,7 @@ local player = UnitName("player")
 local defaults = {
 	profile = {
 		words = {
-			[player:lower()] = player
+			[strlower(player)] = player
 		},
 		sound = true,
 		soundFile = "None",
@@ -95,7 +95,7 @@ local options = {
 				set = function(info, v)
 					-- no whitespace only stuff
 					if v:match("^%s*$") then return end
-					mod.db.profile.words[v:lower()] = v
+					mod.db.profile.words[strlower(v)] = v
 				end
 			},
 			removeWord = {
@@ -104,7 +104,7 @@ local options = {
 				desc = L["Remove a word from your highlight list"],
 				get = function() end,
 				set = function(info, v)
-					mod.db.profile.words[v:lower()] = nil
+					mod.db.profile.words[strlower(v)] = nil
 				end,
 				values = function() return mod.db.profile.words end,
 				confirm = function(info, v) return (L["Remove this word from your highlights?"]) end
@@ -128,16 +128,17 @@ end
 local words
 function mod:OnEnable()
 	words = self.db.profile.words
+	self:SetSinkStorage(self.db.profile.sinkOptions)
 	self:RegisterEvent("CHAT_MSG_SAY", "ParseChat")
 	self:RegisterEvent("CHAT_MSG_GUILD", "ParseChat")
-	self:RegisterEvent("CHAT_MSG_BATTLEGROUND", "ParseChat")
-	self:RegisterEvent("CHAT_MSG_BATTLEGROUND_LEADER", "ParseChat")
+	self:RegisterEvent("CHAT_MSG_INSTANCE_CHAT", "ParseChat")
+	self:RegisterEvent("CHAT_MSG_INSTANCE_CHAT_LEADER", "ParseChat")
 	self:RegisterEvent("CHAT_MSG_OFFICER", "ParseChat")
 	self:RegisterEvent("CHAT_MSG_PARTY", "ParseChat")
 	self:RegisterEvent("CHAT_MSG_RAID_LEADER", "ParseChat")
 	self:RegisterEvent("CHAT_MSG_RAID", "ParseChat")
 	self:RegisterEvent("CHAT_MSG_RAID_WARNING", "ParseChat")
-	self:RegisterEvent("CHAT_MSG_SAY", "ParseChat")
+	self:RegisterEvent("CHAT_MSG_PARTY_LEADER", "ParseChat")
 	self:RegisterEvent("CHAT_MSG_WHISPER", "ParseChat")
 	self:RegisterEvent("CHAT_MSG_BN_WHISPER", "ParseChat")
 	self:RegisterEvent("CHAT_MSG_BN_CONVERSATION", "ParseChat")
@@ -153,8 +154,10 @@ function mod:OnEnable()
 		"PARTY", L["Party"],
 		"RAID_WARNING", L["Raid Warning"],
 		"SAY", L["Say"],
-		"BATTLEGROUND", L["Battleground"],
-		"BATTLEGROUND_LEADER", L["Battleground"],
+		"PARTY_LEADER", PARTY_LEADER,
+		"RAID_LEADER", L["Raid Leader"],
+		"INSTANCE_CHAT", INSTANCE_CHAT,
+		"INSTANCE_CHAT_LEADER", INSTANCE_CHAT_LEADER,
 		"WHISPER", L["Whisper"],
 		"BN_WHISPER", L["RealID Whisper"],
 		"BN_CONVERSATION", L["RealID Conversation"]
@@ -169,7 +172,7 @@ function mod:AddCustomChannels(...)
 	-- excludeChannels(EnumerateServerChannels())
 	for i = 1, select("#", ...), 2 do
 		local id, name = select(i, ...)
-		if not options[name:gsub(" ", "_")] then
+		if name and id then
 			options.config.args[name:gsub(" ", "_")] = {
 				type = "select",
 				name = name,
@@ -187,7 +190,7 @@ function mod:AddCustomChannels(...)
 end
 
 function mod:ParseChat(evt, msg, sender, ...)
-	if sender == player then return end
+	if type(msg) ~= "string" or type(sender) ~= "string" or sender == player then return end
 
 	local filters = ChatFrame_GetMessageEventFilters(evt)
 	if filters then
@@ -200,9 +203,9 @@ function mod:ParseChat(evt, msg, sender, ...)
 		end
 	end
 
-	local msg = msg:lower()
+	local lower = strlower(msg)
 	for k, v in pairs(words) do
-		if msg:find(k) then
+		if k ~= "" and lower:find(strlower(k), 1, true) then
 			self:Highlight(msg, sender, k, select(7, ...), evt)
 			return
 		end
@@ -211,14 +214,14 @@ function mod:ParseChat(evt, msg, sender, ...)
 	if evt == "CHAT_MSG_CHANNEL" then
 		local num = select(6, ...)
 		local snd = self.db.profile.customChannels[num]
-		if snd then
+		if snd and snd ~= "None" then
 			PlaySoundFile(Media:Fetch("sound", snd))
 			return
 		end
 	else
 		local e = evt:gsub("^CHAT_MSG_", "")
 		local snd = self.db.profile.customChannels[e]
-		if snd then
+		if snd and snd ~= "None" then
 			PlaySoundFile(Media:Fetch("sound", snd))
 			return
 		end
@@ -229,12 +232,12 @@ function mod:Highlight(msg, who, what, where, event)
 	if not where or #where == 0 then
 		where = _G[event] or event:gsub("CHAT_MSG_", "")
 	end
-	if self.db.profile.sound then
+	if self.db.profile.sound and self.db.profile.soundFile ~= "None" then
 		PlaySoundFile(Media:Fetch("sound", self.db.profile.soundFile))
 	end
 	if self.db.profile.useSink then
 		if mod.db.profile.rerouteMessage then
-			msg = gsub( msg, "|h[^|]+|h(.-)|h", "%1" )
+			msg = gsub(msg, "|H[^|]*|h(.-)|h", "%1")
 			self:Pour((L["[%s] %s: %s"]):format(where, who, msg), 1, 1, 0, nil, 24, "OUTLINE", false)
 		else
 			self:Pour((L["%s said '%s' in %s"]):format(who, what, where), 1, 1, 0, nil, 24, "OUTLINE", false)

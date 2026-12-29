@@ -2,7 +2,7 @@ local mod = Chatter:NewModule("Editbox History", "AceHook-3.0" )
 local L = LibStub("AceLocale-3.0"):GetLocale("Chatter")
 mod.modName = L["Edit Box History"]
 
-local history, enabled
+local history, restored
 local defaults = { realm = { history = { } } }
 local editbox = DEFAULT_CHAT_FRAME.editBox
 
@@ -12,27 +12,23 @@ function mod:OnInitialize()
 end
 
 function mod:OnEnable()
-	-- Hook adding lines
-	self:SecureHook( editbox, "AddHistoryLine" )
-	-- Keeping state if we're enabled or not
-	enabled = false
-	for _, line in ipairs( history ) do
-		editbox:AddHistoryLine( line )
+	if not restored then
+		for _, line in ipairs(history) do
+			if type(line) == "string" then editbox:AddHistoryLine(line) end
+		end
+		restored = true
 	end
-	enabled = true
+	self:SecureHook(editbox, "AddHistoryLine")
 end
 
-function mod:AddHistoryLine( object, line )
-	-- While in 'OnEnable' this code just returns
-	if not self:IsEnabled() or not enabled then return end
-
-	local history = history
-	tinsert( history, line )
-
-	-- clear out the excess values
-	for i=1, #history - object:GetHistoryLines() do
-		tremove( history, 1 )
-	end
+function mod:AddHistoryLine(object, line)
+	local draft = Chatter.rejectedDraft
+	if draft and draft.box == object and draft.text == line then return end
+	if type(line) ~= "string" or line == "" then return end
+	local limit = object.GetHistoryLines and object:GetHistoryLines() or 32
+	if limit <= 0 then return end
+	tinsert(history, line)
+	while #history > limit do tremove(history, 1) end
 end
 
 function mod:Info()

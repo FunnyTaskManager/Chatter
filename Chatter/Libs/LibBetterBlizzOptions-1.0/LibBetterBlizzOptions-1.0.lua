@@ -1,8 +1,12 @@
-local MAJOR, MINOR = "LibBetterBlizzOptions-1.0", 1
+if SettingsPanel or not InterfaceOptionsFrame or not InterfaceOptionsFrameCategories
+	or not InterfaceOptionsFrameAddOns or not InterfaceOptionsFrameAddOnsList then return end
+
+local MAJOR, MINOR = "LibBetterBlizzOptions-1.0", 1001
 local lib = LibStub:NewLibrary(MAJOR, MINOR)
 if not lib then return end
 
 local function makeMovable(frame)
+	if not frame then return end
 	local mover = _G[frame:GetName() .. "Mover"] or CreateFrame("Frame", frame:GetName() .. "Mover", frame)
 	mover:EnableMouse(true)
 	mover:SetPoint("TOP", frame, "TOP", 0, 10)
@@ -25,8 +29,11 @@ local freeButtons = {
 }
 local function updateScrollHeight(categoryFrame)
     local buttons = categoryFrame.buttons
+	if not buttons or not categoryFrame.buttonHeight or not categoryFrame.update then return end
+	local top, bottom = categoryFrame:GetTop(), categoryFrame:GetBottom()
+	if not top or not bottom or categoryFrame.buttonHeight <= 0 then return end
     local numButtons = #buttons
-    local maxButtons = (categoryFrame:GetTop() - categoryFrame:GetBottom() - 8) / categoryFrame.buttonHeight
+    local maxButtons = math.max(1, math.floor((top - bottom - 8) / categoryFrame.buttonHeight))
     local name = categoryFrame:GetName()
 
     if numButtons < maxButtons then
@@ -46,7 +53,7 @@ local function updateScrollHeight(categoryFrame)
             categoryFrame.update()
         end
     else
-        for i = numButtons, maxButtons, -1 do
+        for i = numButtons, maxButtons + 1, -1 do
             local button = tremove(buttons, i)
             button:Hide()
             local listwidth = InterfaceOptionsFrameAddOnsList:GetWidth()
@@ -97,7 +104,7 @@ grip:SetScript("OnEvent", function(self)
 	makeMovable(VideoOptionsFrame)
 	if MacOptionsFrame then
 	   makeMovable(MacOptionsFrame)
-	end	
+	end
 end)
 if not grip:IsEventRegistered("PLAYER_LOGIN") then
 	grip:RegisterEvent("PLAYER_LOGIN")
@@ -117,7 +124,7 @@ InterfaceOptionsFrame:SetPoint("CENTER", UIParent, "CENTER")
 InterfaceOptionsFrameCategories:SetPoint("BOTTOMLEFT", InterfaceOptionsFrame, "BOTTOMLEFT", 22, 50)
 InterfaceOptionsFrameAddOns:SetPoint("BOTTOMLEFT", InterfaceOptionsFrame, "BOTTOMLEFT", 22, 50)
 
-if not InterfaceOptionsFrameAddOns:IsMouseWheelEnabled() then
+if InterfaceOptionsFrameAddOnsListScrollBar and not InterfaceOptionsFrameAddOns:IsMouseWheelEnabled() then
 	InterfaceOptionsFrameAddOns:EnableMouseWheel(true)
 	InterfaceOptionsFrameAddOns:SetScript("OnMouseWheel", function(self, dir)
 		InterfaceOptionsFrameAddOnsListScrollBar:SetValue(

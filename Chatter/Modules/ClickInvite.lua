@@ -3,9 +3,7 @@ local L = LibStub("AceLocale-3.0"):GetLocale("Chatter")
 mod.modName = L["Invite Links"]
 
 local gsub = _G.string.gsub
-local ipairs = _G.ipairs
 local fmt = _G.string.format
-local sub = _G.string.sub
 local InviteUnit = _G.InviteUnit
 local next = _G.next
 local type = _G.type
@@ -19,7 +17,7 @@ local options = {
 		desc = L["Add word to your invite trigger list"],
 		get = function() end,
 		set = function(info, v)
-			mod.db.profile.words[v:lower()] = v
+			mod.db.profile.words[strlower(v)] = v
 		end
 	},
 	removeWord = {
@@ -28,7 +26,7 @@ local options = {
 		desc = L["Remove a word from your invite trigger list"],
 		get = function() end,
 		set = function(info, v)
-			mod.db.profile.words[v:lower()] = nil
+			mod.db.profile.words[strlower(v)] = nil
 		end,
 		values = function() return mod.db.profile.words end,
 		confirm = function(info, v) return (L["Remove this word from your trigger list?"]) end
@@ -56,63 +54,51 @@ function mod:OnInitialize()
 	self.db = Chatter.db:RegisterNamespace(self:GetName(), defaults)
 end
 
+local style = "|cffffffff|Hplayer::invite:%s|h[%s]|h|r"
+local events = {"CHAT_MSG_SAY", "CHAT_MSG_CHANNEL", "CHAT_MSG_WHISPER", "CHAT_MSG_OFFICER", "CHAT_MSG_GUILD"}
+
+local function InviteFilter(frame, event, message, sender, ...)
+	if type(message) == "string" and type(sender) == "string" and sender ~= "" and not sender:find("[|:]") then
+		local function LinkWord(word)
+			if words[strlower(word)] then return fmt(style, sender, word) end
+			return word
+		end
+		local function LinkToken(token)
+			if token:find("://", 1, true) or token:find("@", 1, true) or token:find("[%w_\128-\255]%.[%w_\128-\255]") then
+				return token
+			end
+			return (gsub(token, "[%w_\128-\255]+", LinkWord))
+		end
+		message = Chatter:MapText(message, function(text)
+			return (gsub(text, "%S+", LinkToken))
+		end)
+	end
+	return false, message, sender, ...
+end
+
 function mod:Decorate(frame)
-	self:RawHook(frame, "AddMessage", true)
-	self:SecureHookScript(frame, "OnHyperlinkClick")
+	if not self:IsHooked(frame, "OnHyperlinkClick") then self:SecureHookScript(frame, "OnHyperlinkClick") end
 end
 
 function mod:OnEnable()
 	words = self.db.profile.words
 	if not next(words) then
-		words[L["invite"]] = L["invite"]
-		words[L["inv"]] = L["inv"]
+		words[strlower(L["invite"])] = L["invite"]
+		words[strlower(L["inv"])] = L["inv"]
 	end
-	for i = 1, NUM_CHAT_WINDOWS do
-		local cf = _G["ChatFrame" .. i]
-		if cf ~= COMBATLOG then
-			self:Decorate(cf)
-		end
-	end
-	for index,name in ipairs(self.TempChatFrames) do
-		local cf = _G[name]
-		if cf then
-			self:Decorate(cf)
-		end
-	end
+	for _, event in ipairs(events) do ChatFrame_AddMessageEventFilter(event, InviteFilter) end
+	Chatter:ForEachChatFrame(function(frame) self:Decorate(frame) end)
 end
 
-local style = "|cffffffff|Hplayer::invite:%s|h[%s]|h|r"
-local valid_events = {
-	CHAT_MSG_SAY = true,
-	CHAT_MSG_CHANNEL = true,
-	CHAT_MSG_WHISPER = true,
-	CHAT_MSG_OFFICER = true,
-	CHAT_MSG_GUILD = true
-}
-
-local function addLinks(m, t, p)
-	if words[t:lower()] and p ~= "_" then
-		t = fmt(style, arg2, t)
-		return t .. p
-	end
-	return m
-end
-
-function mod:AddMessage(frame, text, ...)
-	if not text then 
-		return self.hooks[frame].AddMessage(frame, text, ...)
-	end
-
-	if valid_events[event] and type(arg2) == "string" then
-		text = gsub(text, "((%w+)(.?))", addLinks)
-	end
-		
-	return self.hooks[frame].AddMessage(frame, text, ...)
+function mod:OnDisable()
+	for _, event in ipairs(events) do ChatFrame_RemoveMessageEventFilter(event, InviteFilter) end
 end
 
 function mod:OnHyperlinkClick(frame, link)
-	if sub(link, 1, 15) == "player::invite:" then
-		InviteUnit(sub(link, 16))
+	if type(link) ~= "string" then return end
+	local target = match(link, "^player::invite:([^:|]+)$")
+	if target then
+		InviteUnit(target)
 	elseif IsAltKeyDown() and self.db.profile.altClickToInvite then
 		local name = match(link, "^player:([^:]+)")
 		if name then

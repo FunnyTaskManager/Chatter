@@ -2,58 +2,46 @@ local mod = Chatter:NewModule("Group Say (/gr)", "AceHook-3.0", "AceConsole-3.0"
 local L = LibStub("AceLocale-3.0"):GetLocale("Chatter")
 mod.modName = L["Group Say (/gr)"]
 
-local GetNumPartyMembers = _G.GetNumPartyMembers
-local IsInInstance = _G.IsInInstance
-local GetNumPartyMembers = _G.GetNumPartyMembers
-local GetNumRaidMembers = _G.GetNumRaidMembers
 local SendChatMessage = _G.SendChatMessage
 
 function mod:Decorate(frame)
-	self:HookScript(_G[frame:GetName().."EditBox"], "OnTextChanged")
+	local box = frame.editBox or _G[frame:GetName().."EditBox"]
+	if box and not self:IsHooked(box, "OnTextChanged") then
+		self:SecureHookScript(box, "OnTextChanged")
+	end
 end
 
 function mod:OnEnable()
-	for i = 1, 10 do
-		self:HookScript(_G["ChatFrame" .. i .. "EditBox"], "OnTextChanged")
-	end	
-	for index,name in ipairs(self.TempChatFrames) do
-		local cf = _G[name.."EditBox"]
-		if cf then
-			self:HookScript(cf, "OnTextChanged")
-		end
-	end
-	
+	Chatter:ForEachChatFrame(function(frame) self:Decorate(frame) end, true)
 	if not self.slashCommandRegistered then
-		self:RegisterChatCommand("gr", "SendChatMessage")
+		self:RegisterChatCommand("gr", "SendChatMessage", false)
 		self.slashCommandRegistered = true
 	end
 end
 
 function mod:OnTextChanged(obj)
 	local text = obj:GetText()
-	if text:sub(1, 4) == "/gr " then
-		obj:SetText(self:GetGroupDistribution(true) .. text:sub(5));
-		ChatEdit_ParseText(obj, 0)
-	end
-	self.hooks[obj].OnTextChanged(obj)
+	if text:sub(1, 4):lower() ~= "/gr " or text:sub(5, 5) == "/" then return end
+	local channel = self:GetGroupDistribution()
+	if not channel then return end
+	obj:SetAttribute("chatType", channel)
+	obj:SetText(text:sub(5))
+	ChatEdit_UpdateHeader(obj)
 end
 
-function mod:SendChatMessage(input)
-	SendChatMessage(input, self:GetGroupDistribution())
+function mod:SendChatMessage(input, box)
+	local channel = self:GetGroupDistribution()
+	if not channel then
+		Chatter:RejectChatCommand(box, "/gr", ERR_NOT_IN_GROUP)
+	elseif input and input:find("%S") then
+		SendChatMessage(input, channel)
+	end
 end
 
-function mod:GetGroupDistribution(slash)
-	local inInstance, kind = IsInInstance()
-	if inInstance and (kind == "pvp") then
-		return slash and "/bg " or "BATTLEGROUND"
-	end
-	if GetNumRaidMembers() > 0 then
-		return slash and "/ra " or "RAID"
-	end
-	if GetNumPartyMembers() > 0 then
-		return slash and "/p " or "PARTY"
-	end
-	return slash and "/s " or "SAY"
+function mod:GetGroupDistribution()
+	if IsInGroup(LE_PARTY_CATEGORY_INSTANCE) then return "INSTANCE_CHAT" end
+	if IsInRaid(LE_PARTY_CATEGORY_HOME) then return "RAID" end
+	if IsInGroup(LE_PARTY_CATEGORY_HOME) then return "PARTY" end
 end
 
 function mod:Info()

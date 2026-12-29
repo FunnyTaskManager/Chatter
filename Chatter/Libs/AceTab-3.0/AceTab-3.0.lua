@@ -34,19 +34,29 @@ local function getTextBeforeCursor(this, start)
 	return strsub(this:GetText(), start or 1, this:GetCursorPosition())
 end
 
--- Hook OnTabPressed and OnTextChanged for the frame, give it an empty matches table, and set its curMatch to 0, if we haven't done so already.
-local function hookFrame(f)
+local chatFrames = {}
+
+local function hookFrame(f, chat)
 	if f.hookedByAceTab3 then return end
 	f.hookedByAceTab3 = true
-	if f == (is335 and ChatEdit_GetActiveWindow() or ChatFrameEditBox) then
-		local origCTP = ChatEdit_CustomTabPressed
-		function ChatEdit_CustomTabPressed(...)
-			if AceTab:OnTabPressed(f) then
-				return origCTP(...)
-			else
-				return true
+	if chat or f == ChatFrameEditBox or (f.chatFrame and f.chatFrame.editBox == f) then
+		if not next(chatFrames) then
+			local origCTP = ChatEdit_CustomTabPressed
+			function ChatEdit_CustomTabPressed(box, ...)
+				local handled = origCTP(box, ...)
+				local state = chatFrames[box]
+				if handled or not state or not next(registry) or (is335 and box ~= ChatEdit_GetActiveWindow()) then return handled end
+				local channel = box:GetAttribute("chatType")
+				local target = channel == "CHANNEL" and box:GetAttribute("channelTarget")
+				if channel ~= state.channel or target ~= state.target then
+					state.channel, state.target = channel, target
+					box.at3_last_precursor = nil
+				end
+				if not AceTab:OnTabPressed(box) then return true end
+				return handled
 			end
 		end
+		chatFrames[f] = {}
 	else
 		local origOTP = f:GetScript('OnTabPressed')
 		if type(origOTP) ~= 'function' then
@@ -118,6 +128,7 @@ function AceTab:RegisterTabCompletion(descriptor, prematches, wordlist, usagefun
 	end
 
 	-- Make listenframes into a one-element table if it was not passed a table of frames.
+	local chat = not listenframes
 	if not listenframes then  -- default
 		if is335 then
 			listenframes = {}
@@ -143,7 +154,7 @@ function AceTab:RegisterTabCompletion(descriptor, prematches, wordlist, usagefun
 			if f:GetObjectType() ~= 'EditBox' then
 				error(format(ACETAB_MAJOR..": Cannot register frame %q; it is not an EditBox", f:GetName()))
 			else
-				hookFrame(f)
+				hookFrame(f, chat)
 			end
 		end
 	end
@@ -159,6 +170,7 @@ function AceTab:IsTabCompletionRegistered(descriptor)
 end
 
 function AceTab:UnregisterTabCompletion(descriptor)
+	for box in pairs(chatFrames) do box.at3_last_precursor = nil end
 	registry[descriptor] = nil
 	pmolengths[descriptor] = nil
 	fallbacks[descriptor] = nil

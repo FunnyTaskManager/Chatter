@@ -8,51 +8,57 @@ end
 
 local anchorPoints = { "TopLeft", "TopRight", "BottomLeft", "BottomRight", "Top", "Right", "Left", "Bottom" }
 
-function mod:OnInitialize()
+local resizers, active = {}
 
+local function canResize(frame)
+	return not frame.isLocked and not frame.isUninteractable
+		and (not frame.isDocked or frame == DEFAULT_CHAT_FRAME)
 end
 
-local function ChatFrame_StartResizing(self)
-	local chatFrame = self:GetParent()
-	if chatFrame.isLocked then return end
-	if chatFrame.isDocked and chatFrame ~= DEFAULT_CHAT_FRAME then return end
-	chatFrame.resizing = 1
-	chatFrame:StartSizing(self.anchorPoint)
+local function ChatFrame_StartResizing(self, button)
+	local frame = self:GetParent()
+	if button ~= "LeftButton" or not canResize(frame) or frame.resizing then return end
+	active = self
+	frame.resizing = 1
+	frame:StartSizing(self.anchorPoint)
 end
 
 local function ChatFrame_StopResizing(self)
-	local chatFrame = self:GetParent()
-	chatFrame:StopMovingOrSizing()
-	if chatFrame == DEFAULT_CHAT_FRAME then
-		FCF_DockUpdate()
-	end
-	chatFrame.resizing = nil
-	FCF_SavePositionAndDimensions(chatFrame);
+	if active ~= self then return end
+	local frame = self:GetParent()
+	active = nil
+	frame:StopMovingOrSizing()
+	frame.resizing = nil
+	if frame == DEFAULT_CHAT_FRAME then FCF_DockUpdate() end
+	if frame:GetLeft() and frame:GetBottom() then FCF_SavePositionAndDimensions(frame) end
 end
 
-function mod:SetChatWindowLocked(index, locked, ...)
-	local f = _G["ChatFrame" .. index]
-	for _, v in ipairs(anchorPoints) do
-		local k = "resize" .. v
-		if f[k] then
-			f[k]:EnableMouse(not locked)
-		end
+local function updateResizers(frame)
+	local handles = resizers[frame]
+	if not handles then return end
+	local enabled = canResize(frame)
+	for _, edge in ipairs(anchorPoints) do
+		local handle = handles["resize" .. edge]
+		if not enabled then ChatFrame_StopResizing(handle) end
+		handle:EnableMouse(enabled)
+		handle:SetShown(enabled)
 	end
 end
 
-function mod:MakeResizers(frame)
-	local f = frame
-	if not f.resizeTopLeft then
-		f.background = _G[("ChatFrame%dBackground"):format(frame:GetID())]
+function mod:Decorate(frame)
+	local f = resizers[frame]
+	if not f then
+		f = { background = _G[frame:GetName() .. "Background"] or frame }
+		resizers[frame] = f
 		for _, v in ipairs(anchorPoints) do
-			local k = "resize" .. v
-			f[k] = CreateFrame("Button", "ChatFrame" .. frame:GetID() .. "Resize" .. v, f)
-			f[k].anchorPoint = v:upper()
-			f[k]:SetWidth(16)
-			f[k]:SetHeight(16)
-			f[k]:SetScript("OnMouseDown", ChatFrame_StartResizing)
-			f[k]:SetScript("OnMouseUp", ChatFrame_StopResizing)
-			LowerFrameLevel(f[k])
+			local handle = CreateFrame("Button", frame:GetName() .. "Resize" .. v, frame)
+			f["resize" .. v] = handle
+			handle.anchorPoint = v:upper()
+			handle:SetSize(16, 16)
+			handle:SetScript("OnMouseDown", ChatFrame_StartResizing)
+			handle:SetScript("OnMouseUp", ChatFrame_StopResizing)
+			handle:SetScript("OnHide", ChatFrame_StopResizing)
+			LowerFrameLevel(handle)
 		end
 		f.resizeTopLeft:SetPoint("TOPLEFT", f.background, -2, 2)
 		f.resizeTopRight:SetPoint("TOPRIGHT", f.background, 2, 2)
@@ -66,77 +72,29 @@ function mod:MakeResizers(frame)
 		f.resizeBottom:SetPoint("RIGHT", f.resizeBottomRight, "LEFT", 0, 0)
 		f.resizeLeft:SetPoint("TOP", f.resizeTopLeft, "BOTTOM", 0, 0)
 		f.resizeLeft:SetPoint("BOTTOM", f.resizeBottomLeft, "TOP", 0, 0)
-	else
-		f.resizeTopLeft:Show()
-		f.resizeTopRight:Show()
-		f.resizeBottomLeft:Show()
-		f.resizeBottomRight:Show()
-		f.resizeTop:Show()
-		f.resizeTop:Show()
-		f.resizeRight:Show()
-		f.resizeRight:Show()
-		f.resizeBottom:Show()
-		f.resizeBottom:Show()
-		f.resizeLeft:Show()
-		f.resizeLeft:Show()
 	end
-end
-
-function mod:HideResizers(f)
-	if not f.resizeTopLeft then return end
-	f.resizeTopLeft:Hide()
-	f.resizeTopRight:Hide()
-	f.resizeBottomLeft:Hide()
-	f.resizeBottomRight:Hide()
-	f.resizeTop:Hide()
-	f.resizeTop:Hide()
-	f.resizeRight:Hide()
-	f.resizeRight:Hide()
-	f.resizeBottom:Hide()
-	f.resizeBottom:Hide()
-	f.resizeLeft:Hide()
-	f.resizeLeft:Hide()
-end
-
-function mod:Decorate(frame)
-	self:MakeResizers(frame)
-	local b = _G[("ChatFrame%dResizeButton"):format(frame:GetID())]
-	b:SetScript("OnShow", b.Hide)
-	b:Hide()
+	updateResizers(frame)
+	local button = frame.resizeButton or _G[frame:GetName() .. "ResizeButton"]
+	if button and not self:IsHooked(button, "OnShow") then
+		self:HookScript(button, "OnShow", function(b) b:Hide() end)
+		button:Hide()
+	end
 end
 
 function mod:OnEnable()
-	for i = 1, NUM_CHAT_WINDOWS do
-		local f = _G[("ChatFrame%d"):format(i)]
-		self:MakeResizers(f)
-		local b = _G[("ChatFrame%dResizeButton"):format(i)]
-		b:SetScript("OnShow", b.Hide)
-		b:Hide()
-	end
-	for index,name in ipairs(self.TempChatFrames) do
-		local f = _G[name]
-		self:MakeResizers(f)
-		local b = _G[("ChatFrame%dResizeButton"):format(f:GetID())]
-		b:SetScript("OnShow", b.Hide)
-		b:Hide()
-	end
-	self:SecureHook("SetChatWindowLocked")
+	Chatter:ForEachChatFrame(function(frame) self:Decorate(frame) end, true)
+	self:SecureHook("FCF_SetLocked", updateResizers)
+	self:SecureHook("FCF_SetUninteractable", updateResizers)
+	self:SecureHook("FCF_DockFrame", updateResizers)
+	self:SecureHook("FCF_UnDockFrame", updateResizers)
 end
 
 function mod:OnDisable()
-	for i = 1, NUM_CHAT_WINDOWS do
-		local f = _G["ChatFrame"..i]
-		self:HideResizers(f)
-		local b = _G[("ChatFrame%dResizeButton"):format(f:GetID())]
-		b:SetScript("OnShow", nil)
-		b:SetShown(not (f.isLocked or f.isUninteractable))
-	end
-	for index,name in ipairs(self.TempChatFrames) do
-		local f = _G[name]
-		self:HideResizers(f)
-		local b = _G[("ChatFrame%dResizeButton"):format(f:GetID())]
-		b:SetScript("OnShow", nil)
-		b:SetShown(not (f.isLocked or f.isUninteractable))
-	end
 	self:UnhookAll()
+	if active then ChatFrame_StopResizing(active) end
+	for frame, handles in pairs(resizers) do
+		for _, edge in ipairs(anchorPoints) do handles["resize" .. edge]:Hide() end
+		local button = frame.resizeButton or _G[frame:GetName() .. "ResizeButton"]
+		if button then button:SetShown(not (frame.isLocked or frame.isUninteractable)) end
+	end
 end

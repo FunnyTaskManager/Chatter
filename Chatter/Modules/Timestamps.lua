@@ -112,34 +112,19 @@ function mod:OnEnable()
 	SELECTED_FORMAT = mod.db.profile.customFormat or ("[" .. self.db.profile.format .. "]")
 	local c = self.db.profile.color	
 	COLOR = ("%02x%02x%02x"):format(c.r * 255, c.g * 255, c.b * 255)
-	for i = 1, NUM_CHAT_WINDOWS do
-		local cf = _G["ChatFrame" .. i]
-		if cf ~= COMBATLOG then
-			self:RawHook(cf, "AddMessage", true)
-		end
-	end
-	for index,name in ipairs(self.TempChatFrames) do
-		local cf = _G[name]
-		if cf then
-			self:RawHook(cf, "AddMessage", true)
-		end
-	end
+	Chatter:ForEachChatFrame(function(frame) self:Decorate(frame) end)
 end
 
 function mod:AddMessage(frame, text, ...)
 	local id = frame:GetID()
-	if id and self.db.profile.frames["Frame"..id] and not(CHAT_TIMESTAMP_FORMAT) then
-		if not Chatter.loading then
-			if not text then 
-				return self.hooks[frame].AddMessage(frame, text, ...)
-			end
-			if self.db.profile.colorByChannel then
-				text = date(SELECTED_FORMAT) .. text
-			else
-				text = "|cff"..COLOR..date(SELECTED_FORMAT).."|r".. text
-			end
+	if type(text) == "string" and not Chatter.loading and not CHAT_TIMESTAMP_FORMAT and id and self.db.profile.frames["Frame"..id] then
+		local ok, stamp = pcall(date, SELECTED_FORMAT)
+		if not ok or type(stamp) ~= "string" then stamp = date("[%X]") end
+		if self.db.profile.colorByChannel then
+			text = stamp .. text
+		else
+			text = "|cff"..COLOR..stamp.."|r"..text
 		end
-		return self.hooks[frame].AddMessage(frame, text, ...)
 	end
 	return self.hooks[frame].AddMessage(frame, text, ...)
 end

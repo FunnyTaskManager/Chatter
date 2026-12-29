@@ -27,13 +27,26 @@ end
 
 local chatTypeNames
 
+local function restoreMessages(frame, history, colors)
+	for _, v in ipairs(history) do
+		local text, accessID, lineID, extraData = v[1], v[2], v[3], v[4]
+		if text then
+			local chatType = extraData and ChatHistory_GetChatType(extraData)
+			local info = ChatTypeInfo[chatType] or ChatTypeInfo[chatTypeNames[lineID]]
+			local color = colors[text] or info and {info.r, info.g, info.b} or {1, 1, 1}
+			frame:AddMessage(text, color[1], color[2], color[3], lineID, false, accessID, extraData)
+		end
+	end
+end
+
 local function setlines(frame, lines)
-	if frame ~= COMBATLOG and lines and frame:GetMaxLines() ~= lines then
+	if frame and frame ~= COMBATLOG and not IsCombatLog(frame) and lines and frame:GetMaxLines() ~= lines then
 		original[frame] = original[frame] or frame:GetMaxLines()
 		if not chatTypeNames then
 			chatTypeNames = {}
 			for chatType in pairs(ChatTypeInfo) do
-				chatTypeNames[GetChatTypeIndex(chatType)] = chatType
+				local index = GetChatTypeIndex(chatType)
+				if index then chatTypeNames[index] = chatType end
 			end
 		end
 		local colors = acquire()
@@ -48,19 +61,9 @@ local function setlines(frame, lines)
 			table.insert(history, {frame:GetMessageInfo(i)})
 		end
 
-		frame:SetMaxLines(lines or 250)
-
-		Chatter.loading = true
-
-		for _, v in ipairs(history) do
-			local text, accessID, lineID, extraData = unpack(v)
-			local info = ChatTypeInfo[chatTypeNames[lineID]]
-			local color = colors[text] or info and {info.r, info.g, info.b} or {1, 1, 1}
-			frame:AddMessage(text, color[1], color[2], color[3], lineID, false, accessID, extraData)
-		end
-
-		Chatter.loading = false
-
+		frame:SetMaxLines(lines)
+		if frame:GetNumMessages() > 0 then frame:Clear() end
+		Chatter:ReplayHistory(restoreMessages, frame, history, colors)
 		reclaim(history)
 		reclaim(colors)
 	end
