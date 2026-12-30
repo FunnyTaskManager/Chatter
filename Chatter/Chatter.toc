@@ -1,6 +1,7 @@
 ## Interface: 50400
+## X-SIRUS-VERSION: 1
 ## Title: Chatter
-## Notes: |@Version: 2@|Lightweight Chat Improvements
+## Notes: Lightweight Chat Improvements
 ## Author: Sirus
 ## OptionalDeps: Ace3, LibSharedMedia-3.0, LibSink-2.0
 ## X-Category: Chat/Communication
